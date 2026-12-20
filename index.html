@@ -87,7 +87,7 @@ const SKELETON=['Animalia','動物界','界',[
    ['Scandentia','ツパイ目','目'],['Dermoptera','皮翼目','目'],['Primates','霊長目','目'],
    ['Rodentia','齧歯目','目'],['Lagomorpha','ウサギ目','目'],
    ['Eulipotyphla','真無盲腸目','目'],['Chiroptera','翼手目','目'],
-   ['Pholidota','有鱗目','目'],['Carnivora','食肉目','目'],
+   ['Pholidota','鱗甲目','目'],['Carnivora','食肉目','目'],
    ['Perissodactyla','奇蹄目','目'],['Artiodactyla','偶蹄目','目']
   ]],
   ['Aves','鳥綱','綱',[
@@ -130,7 +130,7 @@ const SKELETON=['Animalia','動物界','界',[
 const RANK_JA={kingdom:'界',phylum:'門',class:'綱',subclass:'亜綱',infraclass:'下綱',superorder:'上目',order:'目',suborder:'亜目',infraorder:'下目',superfamily:'上科',family:'科',subfamily:'亜科',tribe:'族',genus:'属',subgenus:'亜属',species:'種',subspecies:'亜種',clade:'クレード',subphylum:'亜門',superclass:'上綱'};
 const RANK_SORT=['界','門','亜門','上綱','綱','亜綱','下綱','上目','目','亜目','下目','上科','科','亜科','族','属','亜属','種','亜種'];
 const PAGE=30;
-const CK='animaltree2:';
+const CK='animaltree3:';
 const mem=new Map();
 const $=s=>document.querySelector(s);
 const status=$('#status');
@@ -141,22 +141,31 @@ function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function imgUrl(u){return u?u.replace(/^http:/,'https:')+(u.includes('?')?'&':'?')+'width=120':''}
 function hue(s){let h=0;for(const c of s)h=(h*31+c.codePointAt(0))%360;return h}
-async function sparql(q){
+async function sparql(q,retry=1){
   const res=await fetch('https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(q));
-  if(!res.ok)throw new Error('HTTP '+res.status);
+  if(!res.ok){
+    if(retry>0&&(res.status>=500||res.status===429)){await new Promise(r=>setTimeout(r,1500));return sparql(q,retry-1)}
+    throw new Error('HTTP '+res.status);
+  }
   return (await res.json()).results.bindings;
 }
 function jaTitle(url){try{return decodeURIComponent((url||'').split('/wiki/')[1]||'')}catch(e){return ''}}
 
 // ---- 取得 ----
-async function fetchKids(sci){
-  const key=CK+sci;
+const RANK_Q={'界':'Q36732','門':'Q38348','綱':'Q37517','目':'Q36602'};
+function parentPattern(n){
+  if(n.qid)return 'BIND(wd:'+n.qid+' AS ?p)';
+  const safe=n.sci.replace(/[^A-Za-z \-]/g,'');
+  const rq=RANK_Q[n.rank];
+  return '?p wdt:P225 "'+safe+'".'+(rq?' ?p wdt:P105 wd:'+rq+'.':'');
+}
+async function fetchKids(n){
+  const key=CK+(n.qid||n.sci);
   if(mem.has(key))return mem.get(key);
   const hit=lsGet(key);
   if(hit&&Date.now()-hit.t<7*864e5){mem.set(key,hit.v);return hit.v}
-  const safe=sci.replace(/[^A-Za-z \-]/g,'');
   const rows=await sparql(`SELECT ?c ?name ?label ?rankL ?jaw ?enw ?img WHERE{
- ?p wdt:P225 "${safe}". ?p wdt:P171* wd:Q729.
+ ${parentPattern(n)}
  ?c wdt:P171 ?p. ?c wdt:P225 ?name.
  OPTIONAL{?c wdt:P105 ?rank. ?rank rdfs:label ?rankL FILTER(lang(?rankL)="en")}
  OPTIONAL{?c rdfs:label ?label FILTER(lang(?label)="ja")}
@@ -173,7 +182,7 @@ async function fetchKids(sci){
     let ja=b.label?b.label.value:'';
     if(!ja&&b.jaw)ja=jaTitle(b.jaw.value);
     const rl=b.rankL?b.rankL.value.toLowerCase():'';
-    seen.set(id,{sci:b.name.value,ja:ja&&ja!==b.name.value?ja:'',rank:RANK_JA[rl]||(b.rankL?b.rankL.value:''),
+    seen.set(id,{qid:id.split('/').pop(),sci:b.name.value,ja:ja&&ja!==b.name.value?ja:'',rank:RANK_JA[rl]||(b.rankL?b.rankL.value:''),
       url:b.jaw?b.jaw.value:(b.enw?b.enw.value:''),img:b.img?b.img.value:'',lazy:rl!=='species'&&rl!=='subspecies'});
   }
   const list=[...seen.values()].sort((a,b)=>{
@@ -184,21 +193,21 @@ async function fetchKids(sci){
   return list;
 }
 // 骨格ノードの写真とリンクを一括取得
-async function fetchSkeletonMeta(names){
+async function fetchSkeletonMeta(nodes){
   const key=CK+'skeleton-meta';
   const hit=lsGet(key);
   if(hit&&Date.now()-hit.t<7*864e5)return hit.v;
-  const vals=names.map(n=>'"'+n.replace(/[^A-Za-z \-]/g,'')+'"').join(' ');
-  const rows=await sparql(`SELECT ?name ?img ?jaw ?enw WHERE{
- VALUES ?name {${vals}}
- ?c wdt:P225 ?name. ?c wdt:P171* wd:Q729.
+  const vals=nodes.filter(n=>RANK_Q[n.rank]).map(n=>'("'+n.sci.replace(/[^A-Za-z \-]/g,'')+'" wd:'+RANK_Q[n.rank]+')').join(' ');
+  const rows=await sparql(`SELECT ?c ?name ?img ?jaw ?enw WHERE{
+ VALUES (?name ?rank) {${vals}}
+ ?c wdt:P225 ?name; wdt:P105 ?rank.
  OPTIONAL{?c wdt:P18 ?img}
  OPTIONAL{?jaw schema:about ?c; schema:isPartOf <https://ja.wikipedia.org/>}
  OPTIONAL{?enw schema:about ?c; schema:isPartOf <https://en.wikipedia.org/>}
 }LIMIT 400`);
   const m={};
   for(const b of rows){
-    const o=m[b.name.value]||(m[b.name.value]={img:'',url:''});
+    const o=m[b.name.value]||(m[b.name.value]={img:'',url:'',qid:b.c.value.split('/').pop()});
     if(!o.img&&b.img)o.img=b.img.value;
     if(!o.url&&(b.jaw||b.enw))o.url=(b.jaw||b.enw).value;
   }
@@ -273,13 +282,13 @@ async function load(n){
   boxMsg(n,'取得中…');
   loading++;setStatus('Wikidataから取得中…');
   try{
-    const list=await fetchKids(n.sci);
+    const list=await fetchKids(n);
     n.ch=list.map(x=>({...x,ch:null,loaded:false,open:false}));
     n.loaded=true;
     if(!n.ch.length){boxMsg(n,'Wikipediaに記事のある下位分類はありませんでした');n.lazy=false}
     else showKids(n,PAGE);
   }catch(e){
-    boxMsg(n,'取得できませんでした('+e.message+')。この表示環境では外部通信が制限されている場合があります。HTMLファイルをブラウザで直接開くか、通常のWebサーバに置くと動きます。',true);
+    boxMsg(n,'取得できませんでした('+e.message+')。もう一度タップすると再試行します。Claudeのアーティファクト表示では外部通信が止められているため取得できません。',true);
     n.loaded=false;
     setStatus('取得に失敗しました',true);
   }finally{
@@ -300,9 +309,10 @@ $('#collapse').onclick=()=>{
 (async()=>{
   const nodes=allNodes(root);
   try{
-    const m=await fetchSkeletonMeta(nodes.map(n=>n.sci));
+    const m=await fetchSkeletonMeta(nodes);
     for(const n of nodes){
       const o=m[n.sci];if(!o)continue;
+      if(o.qid&&!n.qid)n.qid=o.qid;
       if(o.img){n.img=o.img;paintThumb(n)}
       if(o.url){n.url=o.url;n.link.href=o.url}
     }
