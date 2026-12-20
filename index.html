@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>動物分類ツリー</title>
+<meta name="claude:search" content="動物界から門・綱・目・科・属・種へと、左から右へ分岐していく横向きの分類ツリー。各項目に写真のサムネイルが付き、クリックで下の階層が開く。上位の分類はあらかじめ入っていて、深い階層はWikidataから取得し、Wikipediaにリンクする。生物の系統図ビューアに近い。">
+<style>
+:root{--bg:#fbfaf6;--fg:#23261f;--mute:#7b8072;--line:#c9cabb;--card:#fff;--acc:#3d7a4f;--accbg:#e6f1e8;--warn:#a2522a}
+@media (prefers-color-scheme:dark){:root{--bg:#171a15;--fg:#e6e8df;--mute:#9aa08f;--line:#454b3f;--card:#1f231c;--acc:#7cc08f;--accbg:#26382b;--warn:#e0966a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:16px 16px 4px}
+h1{font-size:20px;margin:0 0 2px}
+header p{margin:0;color:var(--mute);font-size:13px}
+.bar{padding:8px 16px;display:flex;gap:8px;align-items:center}
+.bar button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:6px 10px;cursor:pointer}
+#status{font-size:13px;color:var(--mute);margin-left:auto}
+#status.err{color:var(--warn)}
+#stage{overflow:auto;padding:8px 16px 48px;-webkit-overflow-scrolling:touch}
+#stage>.n{width:max-content;min-width:100%}
+/* ツリー本体: 左から右へ */
+.n{display:flex;align-items:center}
+.kids{position:relative;display:flex;flex-direction:column;margin-left:28px}
+.kids[hidden]{display:none}
+.kids::before{content:"";position:absolute;left:-28px;top:50%;width:28px;border-top:1px solid var(--line)}
+.k{position:relative;padding:4px 0 4px 28px}
+.k::before{content:"";position:absolute;left:0;top:50%;width:28px;border-top:1px solid var(--line)}
+.k::after{content:"";position:absolute;left:0;top:0;bottom:0;border-left:1px solid var(--line)}
+.k:first-child::after{top:50%}
+.k:last-child::after{bottom:50%}
+.k:only-child::after{display:none}
+.card{flex:none;width:224px;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 6px;background:var(--card);border:1px solid var(--line);border-radius:12px;cursor:pointer}
+.card:hover{border-color:var(--acc)}
+.card.open{border-color:var(--acc);background:var(--accbg)}
+.th{flex:none;width:44px;height:44px;border-radius:8px;overflow:hidden;background:var(--accbg)}
+.th img{display:block;width:100%;height:100%;object-fit:cover}
+.th .tile{width:100%;height:100%;display:grid;place-items:center;font-weight:700;font-size:20px;color:#fff}
+.tx{min-width:0;flex:1}
+.ja{font-weight:600;overflow-wrap:anywhere;line-height:1.25}
+.sci{font-style:italic;color:var(--mute);font-size:12px;overflow-wrap:anywhere;line-height:1.25}
+.meta{display:flex;align-items:center;gap:4px;margin-top:2px}
+.rk{font-size:11px;color:var(--acc);background:var(--accbg);border-radius:6px;padding:0 6px}
+.card.open .rk{background:var(--card)}
+a.wk{margin-left:auto;font-size:12px;color:var(--mute);text-decoration:none;padding:0 4px}
+a.wk:hover{color:var(--acc)}
+.tg{flex:none;width:16px;text-align:center;color:var(--acc);font-size:13px}
+.tg.leaf{visibility:hidden}
+.msg{width:240px;color:var(--mute);font-size:13px;padding:8px 10px;border:1px dashed var(--line);border-radius:10px}
+.msg.err{color:var(--warn)}
+.more{font:inherit;font-size:13px;border:1px dashed var(--line);background:none;color:var(--fg);border-radius:10px;padding:8px 12px;cursor:pointer}
+footer{padding:0 16px 40px;color:var(--mute);font-size:12px;max-width:760px}
+</style>
+
+<header>
+  <h1>動物分類ツリー</h1>
+  <p>項目をタップすると右に下の階層が開きます。横にスクロールできます。</p>
+</header>
+<div class="bar">
+  <button id="collapse">すべて閉じる</button>
+  <span id="status"></span>
+</div>
+<div id="stage"></div>
+<footer>
+  上位の分類(界〜目あたり)はこのページに手で入れた簡略版で、学説により扱いが違う箇所があります。
+  それより下はWikidata(CC0)の「親分類群」をたどって取得し、Wikipediaに記事がある分類群だけを表示します。
+  写真はWikidata経由のWikimedia Commonsの画像で、ライセンスは画像ごとに異なります(リンク先のWikipediaで確認できます)。
+  写真がない項目は色つきの文字タイルです。
+</footer>
+
+<script>
+// ---- 骨格(手書きの簡略版) [学名, 日本語名, 階級, 子(省略=開くと取得)] ----
+const SKELETON=['Animalia','動物界','界',[
+ ['Chordata','脊索動物門','門',[
+  ['Mammalia','哺乳綱','綱',[
+   ['Monotremata','単孔目','目'],['Didelphimorphia','オポッサム目','目'],
+   ['Diprotodontia','双前歯目','目'],['Dasyuromorphia','フクロネコ目','目'],
+   ['Peramelemorphia','バンディクート目','目'],['Afrosoricida','アフリカトガリネズミ目','目'],
+   ['Macroscelidea','ハネジネズミ目','目'],['Tubulidentata','管歯目','目'],
+   ['Hyracoidea','イワダヌキ目','目'],['Proboscidea','長鼻目','目'],['Sirenia','海牛目','目'],
+   ['Cingulata','被甲目','目'],['Pilosa','有毛目','目'],
+   ['Scandentia','ツパイ目','目'],['Dermoptera','皮翼目','目'],['Primates','霊長目','目'],
+   ['Rodentia','齧歯目','目'],['Lagomorpha','ウサギ目','目'],
+   ['Eulipotyphla','真無盲腸目','目'],['Chiroptera','翼手目','目'],
+   ['Pholidota','有鱗目','目'],['Carnivora','食肉目','目'],
+   ['Perissodactyla','奇蹄目','目'],['Artiodactyla','偶蹄目','目']
+  ]],
+  ['Aves','鳥綱','綱',[
+   ['Struthioniformes','ダチョウ目','目'],['Anseriformes','カモ目','目'],['Galliformes','キジ目','目'],
+   ['Columbiformes','ハト目','目'],['Gruiformes','ツル目','目'],['Charadriiformes','チドリ目','目'],
+   ['Sphenisciformes','ペンギン目','目'],['Procellariiformes','ミズナギドリ目','目'],
+   ['Pelecaniformes','ペリカン目','目'],['Accipitriformes','タカ目','目'],['Strigiformes','フクロウ目','目'],
+   ['Piciformes','キツツキ目','目'],['Falconiformes','ハヤブサ目','目'],
+   ['Psittaciformes','オウム目','目'],['Apodiformes','アマツバメ目','目'],['Passeriformes','スズメ目','目']
+  ]],
+  ['Reptilia','爬虫綱','綱',[
+   ['Testudines','カメ目','目'],['Crocodilia','ワニ目','目'],
+   ['Squamata','有鱗目','目'],['Rhynchocephalia','ムカシトカゲ目','目']
+  ]],
+  ['Amphibia','両生綱','綱',[['Anura','無尾目','目'],['Caudata','有尾目','目'],['Gymnophiona','無足目','目']]],
+  ['Actinopterygii','条鰭綱','綱'],
+  ['Chondrichthyes','軟骨魚綱','綱'],
+  ['Sarcopterygii','肉鰭綱','綱']
+ ]],
+ ['Arthropoda','節足動物門','門',[
+  ['Insecta','昆虫綱','綱',[
+   ['Coleoptera','甲虫目','目'],['Lepidoptera','チョウ目','目'],['Hymenoptera','ハチ目','目'],
+   ['Diptera','ハエ目','目'],['Hemiptera','カメムシ目','目'],['Orthoptera','バッタ目','目'],
+   ['Odonata','トンボ目','目'],['Mantodea','カマキリ目','目'],['Blattodea','ゴキブリ目','目']
+  ]],
+  ['Arachnida','クモ綱','綱'],['Malacostraca','軟甲綱','綱'],['Chilopoda','ムカデ綱','綱']
+ ]],
+ ['Mollusca','軟体動物門','門',[
+  ['Gastropoda','腹足綱','綱'],['Bivalvia','二枚貝綱','綱'],['Cephalopoda','頭足綱','綱']
+ ]],
+ ['Cnidaria','刺胞動物門','門'],
+ ['Echinodermata','棘皮動物門','門'],
+ ['Annelida','環形動物門','門'],
+ ['Nematoda','線形動物門','門'],
+ ['Platyhelminthes','扁形動物門','門'],
+ ['Porifera','海綿動物門','門']
+]];
+
+// ---- 定数・ユーティリティ ----
+const RANK_JA={kingdom:'界',phylum:'門',class:'綱',subclass:'亜綱',infraclass:'下綱',superorder:'上目',order:'目',suborder:'亜目',infraorder:'下目',superfamily:'上科',family:'科',subfamily:'亜科',tribe:'族',genus:'属',subgenus:'亜属',species:'種',subspecies:'亜種',clade:'クレード',subphylum:'亜門',superclass:'上綱'};
+const RANK_SORT=['界','門','亜門','上綱','綱','亜綱','下綱','上目','目','亜目','下目','上科','科','亜科','族','属','亜属','種','亜種'];
+const PAGE=30;
+const CK='animaltree2:';
+const mem=new Map();
+const $=s=>document.querySelector(s);
+const status=$('#status');
+let loading=0;
+function setStatus(t,err){status.textContent=t||'';status.className=err?'err':''}
+function lsGet(k){try{const v=localStorage.getItem(k);return v?JSON.parse(v):null}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function imgUrl(u){return u?u.replace(/^http:/,'https:')+(u.includes('?')?'&':'?')+'width=120':''}
+function hue(s){let h=0;for(const c of s)h=(h*31+c.codePointAt(0))%360;return h}
+async function sparql(q){
+  const res=await fetch('https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(q));
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  return (await res.json()).results.bindings;
+}
+function jaTitle(url){try{return decodeURIComponent((url||'').split('/wiki/')[1]||'')}catch(e){return ''}}
+
+// ---- 取得 ----
+async function fetchKids(sci){
+  const key=CK+sci;
+  if(mem.has(key))return mem.get(key);
+  const hit=lsGet(key);
+  if(hit&&Date.now()-hit.t<7*864e5){mem.set(key,hit.v);return hit.v}
+  const safe=sci.replace(/[^A-Za-z \-]/g,'');
+  const rows=await sparql(`SELECT ?c ?name ?label ?rankL ?jaw ?enw ?img WHERE{
+ ?p wdt:P225 "${safe}". ?p wdt:P171* wd:Q729.
+ ?c wdt:P171 ?p. ?c wdt:P225 ?name.
+ OPTIONAL{?c wdt:P105 ?rank. ?rank rdfs:label ?rankL FILTER(lang(?rankL)="en")}
+ OPTIONAL{?c rdfs:label ?label FILTER(lang(?label)="ja")}
+ OPTIONAL{?jaw schema:about ?c; schema:isPartOf <https://ja.wikipedia.org/>}
+ OPTIONAL{?enw schema:about ?c; schema:isPartOf <https://en.wikipedia.org/>}
+ OPTIONAL{?c wdt:P18 ?img}
+ FILTER(BOUND(?jaw)||BOUND(?enw))
+}LIMIT 800`);
+  const seen=new Map();
+  for(const b of rows){
+    const id=b.c.value;
+    const old=seen.get(id);
+    if(old){if(!old.img&&b.img)old.img=b.img.value;continue}
+    let ja=b.label?b.label.value:'';
+    if(!ja&&b.jaw)ja=jaTitle(b.jaw.value);
+    const rl=b.rankL?b.rankL.value.toLowerCase():'';
+    seen.set(id,{sci:b.name.value,ja:ja&&ja!==b.name.value?ja:'',rank:RANK_JA[rl]||(b.rankL?b.rankL.value:''),
+      url:b.jaw?b.jaw.value:(b.enw?b.enw.value:''),img:b.img?b.img.value:'',lazy:rl!=='species'&&rl!=='subspecies'});
+  }
+  const list=[...seen.values()].sort((a,b)=>{
+    const ra=RANK_SORT.indexOf(a.rank),rb=RANK_SORT.indexOf(b.rank);
+    return (ra<0?99:ra)-(rb<0?99:rb)||a.sci.localeCompare(b.sci);
+  });
+  mem.set(key,list);lsSet(key,{t:Date.now(),v:list});
+  return list;
+}
+// 骨格ノードの写真とリンクを一括取得
+async function fetchSkeletonMeta(names){
+  const key=CK+'skeleton-meta';
+  const hit=lsGet(key);
+  if(hit&&Date.now()-hit.t<7*864e5)return hit.v;
+  const vals=names.map(n=>'"'+n.replace(/[^A-Za-z \-]/g,'')+'"').join(' ');
+  const rows=await sparql(`SELECT ?name ?img ?jaw ?enw WHERE{
+ VALUES ?name {${vals}}
+ ?c wdt:P225 ?name. ?c wdt:P171* wd:Q729.
+ OPTIONAL{?c wdt:P18 ?img}
+ OPTIONAL{?jaw schema:about ?c; schema:isPartOf <https://ja.wikipedia.org/>}
+ OPTIONAL{?enw schema:about ?c; schema:isPartOf <https://en.wikipedia.org/>}
+}LIMIT 400`);
+  const m={};
+  for(const b of rows){
+    const o=m[b.name.value]||(m[b.name.value]={img:'',url:''});
+    if(!o.img&&b.img)o.img=b.img.value;
+    if(!o.url&&(b.jaw||b.enw))o.url=(b.jaw||b.enw).value;
+  }
+  lsSet(key,{t:Date.now(),v:m});
+  return m;
+}
+
+// ---- ノード(ch=子データ, box=子を入れるDOM) ----
+function mkNode(a){
+  return {sci:a[0],ja:a[1],rank:a[2],img:'',url:'',ch:a[3]?a[3].map(mkNode):null,lazy:!a[3],loaded:!!a[3],open:false};
+}
+function wikiUrl(n){return n.url||'https://ja.wikipedia.org/w/index.php?search='+encodeURIComponent(n.ja||n.sci)}
+function paintThumb(n){
+  const th=n.th;th.replaceChildren();
+  const tile=()=>{const t=el('div','tile',(n.ja||n.sci).charAt(0));t.style.background='hsl('+hue(n.sci)+' 38% 45%)';return t};
+  if(n.img){
+    const i=document.createElement('img');i.loading='lazy';i.alt='';i.src=imgUrl(n.img);
+    i.onerror=()=>th.replaceChildren(tile());
+    th.append(i);
+  }else th.append(tile());
+}
+function render(n,host){
+  const wrap=el('div','n');
+  const card=el('div','card');
+  n.th=el('div','th');paintThumb(n);
+  const tx=el('div','tx');
+  tx.append(el('div','ja',n.ja||n.sci));
+  if(n.ja)tx.append(el('div','sci',n.sci));
+  const meta=el('div','meta');
+  meta.append(el('span','rk',n.rank||'—'));
+  const a=el('a','wk','Wikipedia ↗');a.href=wikiUrl(n);a.target='_blank';a.rel='noopener';
+  a.onclick=e=>e.stopPropagation();
+  meta.append(a);tx.append(meta);
+  const tg=el('div','tg');
+  card.append(n.th,tx,tg);
+  const box=el('div','kids');box.hidden=true;
+  wrap.append(card,box);
+  host.append(wrap);
+  n.card=card;n.box=box;n.link=a;
+  n.paint=()=>{
+    tg.textContent=n.open?'◂':'▸';
+    tg.classList.toggle('leaf',!n.lazy&&!(n.ch&&n.ch.length));
+    card.classList.toggle('open',n.open);
+    box.hidden=!n.open;
+  };
+  card.onclick=async()=>{
+    n.open=!n.open;
+    if(n.open&&!n.loaded&&n.lazy)await load(n);
+    n.paint();
+    if(n.open)card.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'});
+  };
+  if(n.ch)showKids(n,PAGE);
+  n.paint();
+}
+function showKids(n,limit){
+  n.box.replaceChildren();
+  for(const c of n.ch.slice(0,limit)){
+    const k=el('div','k');n.box.append(k);render(c,k);
+  }
+  if(n.ch.length>limit){
+    const k=el('div','k');
+    const b=el('button','more','もっと見る(残り '+(n.ch.length-limit)+' 件)');
+    b.onclick=()=>showKids(n,limit+PAGE);
+    k.append(b);n.box.append(k);
+  }
+}
+function boxMsg(n,text,err){
+  const k=el('div','k');k.append(el('div',err?'msg err':'msg',text));
+  n.box.replaceChildren(k);n.box.hidden=false;
+}
+async function load(n){
+  boxMsg(n,'取得中…');
+  loading++;setStatus('Wikidataから取得中…');
+  try{
+    const list=await fetchKids(n.sci);
+    n.ch=list.map(x=>({...x,ch:null,loaded:false,open:false}));
+    n.loaded=true;
+    if(!n.ch.length){boxMsg(n,'Wikipediaに記事のある下位分類はありませんでした');n.lazy=false}
+    else showKids(n,PAGE);
+  }catch(e){
+    boxMsg(n,'取得できませんでした('+e.message+')。この表示環境では外部通信が制限されている場合があります。HTMLファイルをブラウザで直接開くか、通常のWebサーバに置くと動きます。',true);
+    n.loaded=false;
+    setStatus('取得に失敗しました',true);
+  }finally{
+    if(--loading===0&&!status.classList.contains('err'))setStatus('');
+  }
+}
+function allNodes(n,out=[]){out.push(n);if(n.ch)n.ch.forEach(c=>{if(c.card)allNodes(c,out)});return out}
+
+// ---- 起動 ----
+const root=mkNode(SKELETON);
+root.open=true;
+render(root,$('#stage'));
+$('#collapse').onclick=()=>{
+  for(const n of allNodes(root)){if(n!==root)n.open=false;n.paint()}
+  setStatus('');
+};
+// 骨格の写真とリンクを後から差し込む
+(async()=>{
+  const nodes=allNodes(root);
+  try{
+    const m=await fetchSkeletonMeta(nodes.map(n=>n.sci));
+    for(const n of nodes){
+      const o=m[n.sci];if(!o)continue;
+      if(o.img){n.img=o.img;paintThumb(n)}
+      if(o.url){n.url=o.url;n.link.href=o.url}
+    }
+  }catch(e){/* 取得できなくても文字タイルのまま使える */}
+})();
+</script>
+</body>
+</html>
